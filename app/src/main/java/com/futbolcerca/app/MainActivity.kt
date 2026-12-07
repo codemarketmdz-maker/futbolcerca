@@ -119,7 +119,7 @@ private object AdminCfg {
         mailKey = d?.getString("mailKey") ?: ""
     }
 }
-private object PendingReg { @Volatile var name: String = ""; @Volatile var accepted: Boolean = false }
+private object PendingReg { @Volatile var name: String = ""; @Volatile var gender: String = ""; @Volatile var accepted: Boolean = false }
 
 /** Avisa a los administradores: dentro de la app y por mail (si config/admin tiene mailKey de web3forms.com). */
 private fun notifyAdmins(fromUid: String, title: String, body: String) {
@@ -199,9 +199,14 @@ private fun Root() {
                         // Cuenta nueva (o perfil borrado): se crea el perfil acá, para no quedar cargando para siempre.
                         val nm = PendingReg.name.ifBlank { (u.email ?: "Jugador").substringBefore("@") }
                         val data = hashMapOf<String, Any>("displayName" to nm.trim(), "role" to "Jugador", "orgStatus" to "none", "verificationStatus" to "not_required", "createdAt" to Timestamp.now(), "trialStartedAt" to Timestamp.now(), "availability" to "A coordinar")
+                        if (PendingReg.gender.isNotBlank()) data["gender"] = PendingReg.gender
                         if (PendingReg.accepted) { data["termsVersion"] = TERMS_VERSION; data["termsAcceptedAt"] = Timestamp.now() }
                         db.collection("users").document(u.uid).set(data)
-                            .addOnSuccessListener { PendingReg.name = ""; PendingReg.accepted = false; profile = data; loading = false }
+                            .addOnSuccessListener {
+                                // Se presenta al nuevo jugador a quienes ya estaban registrados.
+                                db.collection("announcements").document(u.uid).set(mapOf("type" to "newPlayer", "uid" to u.uid, "name" to nm.trim(), "gender" to (data["gender"] as? String ?: ""), "createdAt" to Timestamp.now()))
+                                PendingReg.name = ""; PendingReg.gender = ""; PendingReg.accepted = false; profile = data; loading = false
+                            }
                             .addOnFailureListener { message = "No se pudo crear tu perfil: ${it.localizedMessage}"; loading = false }
                     }
                 }
@@ -270,6 +275,7 @@ private val SportFont = androidx.compose.ui.text.font.FontFamily(Typeface.create
 private fun AuthScreen(setLoading: (Boolean) -> Unit, showMessage: (String) -> Unit) {
     var registering by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf("") }
+    var gender by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
@@ -296,6 +302,9 @@ private fun AuthScreen(setLoading: (Boolean) -> Unit, showMessage: (String) -> U
         if (registering) {
             OutlinedTextField(name, { name = it }, label = { Text("Nombre y apellido") }, leadingIcon = { Icon(Icons.Default.Person, null) }, singleLine = true, colors = fieldColors(Orange, Color(0xFFFFF1E6)), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
+            Text("Género (para identificarte en el mapa)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Masculino", "Femenino", "Otro").forEach { PickChip(gender == it, it) { gender = it } } }
+            Spacer(Modifier.height(8.dp))
         }
         OutlinedTextField(email, { email = it.trim() }, label = { Text("Correo electrónico") }, leadingIcon = { Icon(Icons.Default.Email, null) }, singleLine = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email), colors = fieldColors(Color(0xFF1677C8), Color(0xFFE8F3FD)), modifier = Modifier.fillMaxWidth())
@@ -321,10 +330,10 @@ private fun AuthScreen(setLoading: (Boolean) -> Unit, showMessage: (String) -> U
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = {
-            if (email.isBlank() || password.length < 6 || (registering && name.isBlank())) { showMessage("Completá los datos. La contraseña debe tener al menos 6 caracteres."); return@Button }
+            if (email.isBlank() || password.length < 6 || (registering && (name.isBlank() || gender.isBlank()))) { showMessage("Completá tu nombre, tu género y el resto de los datos. La contraseña debe tener al menos 6 caracteres."); return@Button }
             if (registering && !accepted) { showMessage("Para crear tu cuenta tenés que aceptar los Términos y Condiciones."); return@Button }
             setLoading(true)
-            if (registering) { PendingReg.name = name.trim(); PendingReg.accepted = true }
+            if (registering) { PendingReg.name = name.trim(); PendingReg.gender = gender; PendingReg.accepted = true }
             val task = if (registering) auth.createUserWithEmailAndPassword(email.trim(), password) else auth.signInWithEmailAndPassword(email.trim(), password)
             task.addOnSuccessListener { setLoading(false) }
                 .addOnFailureListener { setLoading(false); showMessage(it.localizedMessage ?: "Error de acceso") }
@@ -334,13 +343,13 @@ private fun AuthScreen(setLoading: (Boolean) -> Unit, showMessage: (String) -> U
         TextButton(onClick = { registering = !registering }, modifier = Modifier.fillMaxWidth()) {
             Text(if (registering) "Ya tengo cuenta · Iniciar sesión" else "Crear cuenta nueva", textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold, color = Green, modifier = Modifier.fillMaxWidth())
         }
-        Text("7 días de prueba gratis · Soporte y licencias CodeMarket", color = Color(0xFF3A3A3A), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text("${License.TRIAL_DAYS} días de prueba gratis · Soporte y licencias CodeMarket", color = Color(0xFF3A3A3A), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
 
 private data class MatchData(val id: String, val title: String, val mode: String, val format: String, val dateLabel: String, val venue: String, val address: String, val zone: String, val price: String, val ownerUid: String, val ownerName: String, val ownerWhatsapp: String?, val playersNeeded: Int, val status: String, val lat: Double?, val lon: Double?, val zoneLat: Double?, val zoneLon: Double?, val zoneRadius: Double?, val eventAtMs: Long, val ownerAlias: String = "")
 private data class OrgRequest(val uid: String, val name: String, val alias: String, val note: String, val whatsapp: String)
-private data class PlayerData(val uid: String, val name: String, val zone: String, val positions: String, val availability: String, val whatsapp: String?, val lat: Double?, val lon: Double?, val zoneLat: Double?, val zoneLon: Double?, val zoneRadius: Double?, val ratingCount: Long, val punctSum: Long, val levelSum: Long, val age: String = "")
+private data class PlayerData(val uid: String, val name: String, val zone: String, val positions: String, val availability: String, val whatsapp: String?, val lat: Double?, val lon: Double?, val zoneLat: Double?, val zoneLon: Double?, val zoneRadius: Double?, val ratingCount: Long, val punctSum: Long, val levelSum: Long, val age: String = "", val gender: String = "")
 
 // ---------- Zonas en el mapa ----------
 private const val DEFAULT_CITY = "Mendoza"
@@ -348,8 +357,33 @@ private const val MIN_ZONE_RADIUS = 600.0     // metros: nunca se muestra un pun
 private const val MAX_ZONE_RADIUS = 2500.0
 private const val SNAP_DEGREES = 0.004         // ~440 m: el centro del círculo se "redondea" para no delatar una dirección
 
+// La app es para Mendoza: todo punto fuera de este recuadro se considera un error de carga y se corrige.
+private const val MZA_LAT_MIN = -37.6
+private const val MZA_LAT_MAX = -32.0
+private const val MZA_LON_MIN = -70.6
+private const val MZA_LON_MAX = -66.5
+private const val MZA_CENTER_LAT = -32.8895
+private const val MZA_CENTER_LON = -68.8458
+private fun inMendoza(lat: Double?, lon: Double?): Boolean = lat != null && lon != null && lat in MZA_LAT_MIN..MZA_LAT_MAX && lon in MZA_LON_MIN..MZA_LON_MAX
+private fun snapDeg(v: Double): Double = (v / SNAP_DEGREES).roundToInt() * SNAP_DEGREES
+
+/** Lo único que ven los demás de tu dirección: la localidad/barrio, nunca calle ni número. */
+private fun coarseZone(raw: String): String {
+    val t = raw.trim()
+    if (t.isBlank()) return ""
+    val parts = t.split(',').map { it.trim() }.filter { it.isNotBlank() && it.none(Char::isDigit) && !it.equals("Argentina", true) && !it.equals("Mendoza", true) }
+    return if (t.contains(',')) parts.lastOrNull() ?: DEFAULT_CITY else if (t.any(Char::isDigit)) DEFAULT_CITY else t
+}
+
+private fun genderColorInt(g: String): Int = when (g) {
+    "Masculino" -> android.graphics.Color.rgb(30, 120, 230)
+    "Femenino" -> android.graphics.Color.rgb(236, 64, 150)
+    else -> android.graphics.Color.rgb(125, 95, 200)
+}
+private fun genderColor(g: String): Color = Color(genderColorInt(g))
+
 private data class GeoZone(val lat: Double, val lon: Double, val radius: Double)
-private data class MapItem(val isMatch: Boolean, val id: String, val uid: String?, val title: String, val detail: String, val lat: Double, val lon: Double, val radius: Double, val whatsapp: String?, val rating: String?)
+private data class MapItem(val isMatch: Boolean, val id: String, val uid: String?, val title: String, val detail: String, val lat: Double, val lon: Double, val radius: Double, val whatsapp: String?, val rating: String?, val gender: String = "", val avail: String = "")
 private data class ZoneCluster(val lat: Double, val lon: Double, val radius: Double, val items: List<MapItem>)
 
 private fun distMeters(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
@@ -367,7 +401,7 @@ private suspend fun geocodeZone(vararg queries: String): GeoZone? = withContext(
         if (attempts++ > 0) delay(1100) // Nominatim permite 1 consulta por segundo
         val full = if (q.contains(DEFAULT_CITY, ignoreCase = true)) q else "$q, $DEFAULT_CITY, Argentina"
         try {
-            val url = URL("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + URLEncoder.encode(full, "UTF-8"))
+            val url = URL("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&viewbox=-70.6,-32.0,-66.5,-37.6&bounded=1&q=" + URLEncoder.encode(full, "UTF-8"))
             val conn = url.openConnection() as HttpURLConnection
             conn.setRequestProperty("User-Agent", "FutbolCerca/2.2 (com.futbolcerca.app)")
             conn.connectTimeout = 8000; conn.readTimeout = 8000
@@ -383,13 +417,29 @@ private suspend fun geocodeZone(vararg queries: String): GeoZone? = withContext(
                     val diag = distMeters(south, west, north, east)
                     radius = (diag / 2).coerceIn(MIN_ZONE_RADIUS, MAX_ZONE_RADIUS)
                 }
-                return@withContext GeoZone(lat, lon, radius)
+                if (inMendoza(lat, lon)) return@withContext GeoZone(lat, lon, radius)
             }
         } catch (_: Exception) { }
     }
     // Respaldo: si el servicio de mapas no responde, se reconocen los departamentos del Gran Mendoza.
     val text = java.text.Normalizer.normalize(queries.joinToString(" ").lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
     FALLBACK_ZONES.entries.firstOrNull { text.contains(it.key) }?.value
+}
+
+/** Siempre devuelve una zona dentro de Mendoza: texto -> GPS del celular -> centro de Mendoza. */
+private suspend fun resolveZone(text: String, gpsLat: Double?, gpsLon: Double?): GeoZone {
+    geocodeZone(text)?.let { return it }
+    if (gpsLat != null && gpsLon != null && inMendoza(gpsLat, gpsLon)) return GeoZone(gpsLat, gpsLon, 1000.0)
+    return GeoZone(MZA_CENTER_LAT, MZA_CENTER_LON, MAX_ZONE_RADIUS)
+}
+
+/** Posición del jugador en el mapa: zona cargada o GPS; si cae fuera de Mendoza se corrige. */
+private fun PlayerData.mapZone(): GeoZone? {
+    val la = zoneLat ?: lat; val lo = zoneLon ?: lon
+    if (la == null || lo == null) return null
+    if (inMendoza(la, lo)) return GeoZone(la, lo, zoneRadius ?: 700.0)
+    if (lat != null && lon != null && inMendoza(lat, lon)) return GeoZone(lat, lon, 1000.0)
+    return GeoZone(MZA_CENTER_LAT, MZA_CENTER_LON, MAX_ZONE_RADIUS)
 }
 
 private val FALLBACK_ZONES: Map<String, GeoZone> = linkedMapOf(
@@ -451,30 +501,51 @@ private fun normalizeWhatsapp(raw: String): String {
     return when { d.isBlank() -> ""; d.startsWith("54") -> d; d.length <= 10 -> "549$d"; else -> d }
 }
 
-private fun dotIcon(context: Context, isMatch: Boolean): BitmapDrawable {
+/** Busto: azul para hombres, rosa para mujeres, violeta si no indicó género. */
+private fun bustIcon(context: Context, gender: String): BitmapDrawable {
     val d = context.resources.displayMetrics.density
-    val w = (38 * d).toInt(); val h = (50 * d).toInt()
+    val w = (40 * d).toInt(); val h = (44 * d).toInt()
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = android.graphics.Canvas(bmp)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    val cx = w / 2f; val r = w / 2f - 2f * d; val cy = r + 2f * d
-    p.color = if (isMatch) android.graphics.Color.rgb(27, 156, 53) else android.graphics.Color.rgb(30, 92, 230)
-    val tri = android.graphics.Path()
-    tri.moveTo(cx - r * 0.8f, cy + r * 0.6f); tri.lineTo(cx, h - 1f * d); tri.lineTo(cx + r * 0.8f, cy + r * 0.6f); tri.close()
-    c.drawCircle(cx, cy, r, p); c.drawPath(tri, p)
-    p.color = android.graphics.Color.WHITE
-    if (isMatch) {
-        c.drawCircle(cx, cy, r * 0.64f, p)
-        p.color = android.graphics.Color.rgb(20, 40, 25)
-        val pent = android.graphics.Path()
-        for (i in 0..4) { val a = Math.toRadians(-90.0 + 72 * i); val x = cx + (r * 0.27f * cos(a)).toFloat(); val y = cy + (r * 0.27f * sin(a)).toFloat(); if (i == 0) pent.moveTo(x, y) else pent.lineTo(x, y) }
-        pent.close(); c.drawPath(pent, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f * d
-        for (i in 0..4) { val a = Math.toRadians(-90.0 + 72 * i); c.drawLine(cx + (r * 0.27f * cos(a)).toFloat(), cy + (r * 0.27f * sin(a)).toFloat(), cx + (r * 0.6f * cos(a)).toFloat(), cy + (r * 0.6f * sin(a)).toFloat(), p) }
-    } else {
-        c.drawCircle(cx, cy - r * 0.24f, r * 0.27f, p)
-        c.drawRoundRect(android.graphics.RectF(cx - r * 0.55f, cy + r * 0.1f, cx + r * 0.55f, cy + r * 0.68f), r * 0.4f, r * 0.4f, p)
+    val cx = w / 2f; val hr = w * 0.2f; val hy = h * 0.32f
+    val body = android.graphics.RectF(w * 0.1f, h * 0.58f, w * 0.9f, h * 1.6f)
+    val hair = android.graphics.RectF(cx - hr * 1.2f, hy - hr * 1.15f, cx + hr * 1.2f, hy + hr * 2.0f)
+    val base = genderColorInt(gender)
+    val dark = android.graphics.Color.rgb((android.graphics.Color.red(base) * 0.7f).toInt(), (android.graphics.Color.green(base) * 0.7f).toInt(), (android.graphics.Color.blue(base) * 0.7f).toInt())
+    // contorno blanco
+    p.color = android.graphics.Color.WHITE; p.style = Paint.Style.FILL_AND_STROKE; p.strokeWidth = 3.2f * d
+    c.drawArc(body, 180f, 180f, true, p); c.drawCircle(cx, hy, hr, p)
+    if (gender == "Femenino") c.drawRoundRect(hair, hr, hr, p)
+    // figura de color
+    p.style = Paint.Style.FILL
+    if (gender == "Femenino") { p.color = dark; c.drawRoundRect(hair, hr, hr, p) }
+    p.color = base
+    c.drawArc(body, 180f, 180f, true, p); c.drawCircle(cx, hy, hr, p)
+    return BitmapDrawable(context.resources, bmp)
+}
+
+/** Pelota de fútbol para los partidos. */
+private fun ballIcon(context: Context): BitmapDrawable {
+    val d = context.resources.displayMetrics.density
+    val size = (36 * d).toInt()
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f; val cy = size / 2f; val r = size / 2f - 2f * d
+    p.color = android.graphics.Color.rgb(27, 156, 53); c.drawCircle(cx, cy, r + 1.5f * d, p)
+    p.color = android.graphics.Color.WHITE; c.drawCircle(cx, cy, r - 1f * d, p)
+    p.color = android.graphics.Color.rgb(20, 30, 25)
+    val pent = android.graphics.Path()
+    for (i in 0..4) { val a = Math.toRadians(-90.0 + 72 * i); val x = cx + (r * 0.34f * cos(a)).toFloat(); val y = cy + (r * 0.34f * sin(a)).toFloat(); if (i == 0) pent.moveTo(x, y) else pent.lineTo(x, y) }
+    pent.close(); c.drawPath(pent, p)
+    p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * d
+    for (i in 0..4) {
+        val a = Math.toRadians(-90.0 + 72 * i)
+        c.drawLine(cx + (r * 0.34f * cos(a)).toFloat(), cy + (r * 0.34f * sin(a)).toFloat(), cx + (r * 0.72f * cos(a)).toFloat(), cy + (r * 0.72f * sin(a)).toFloat(), p)
     }
+    p.style = Paint.Style.FILL
+    for (i in 0..4) { val a = Math.toRadians(-54.0 + 72 * i); c.drawCircle(cx + (r * 0.86f * cos(a)).toFloat(), cy + (r * 0.86f * sin(a)).toFloat(), r * 0.17f, p) }
     return BitmapDrawable(context.resources, bmp)
 }
 
@@ -538,11 +609,70 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    // GPS del celular: se guarda aproximado, para que el mapa quede en Mendoza aunque la dirección escrita sea errónea.
+    val gpsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) requestCurrentLocation(context) { loc -> if (loc != null && inMendoza(loc.latitude, loc.longitude)) saveLocation(uid, loc) { _, done -> if (done) profile = profile + mapOf("lat" to snapDeg(loc.latitude), "lon" to snapDeg(loc.longitude)) } }
+    }
+    LaunchedEffect(uid) {
+        if (isAdmin) return@LaunchedEffect
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (granted) requestCurrentLocation(context) { loc -> if (loc != null && inMendoza(loc.latitude, loc.longitude)) saveLocation(uid, loc) { _, done -> if (done) profile = profile + mapOf("lat" to snapDeg(loc.latitude), "lon" to snapDeg(loc.longitude)) } }
+        else if (profile["lat"] == null) gpsPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+    // Privacidad: si el perfil tenía una dirección con calle y número, pasa a privado y queda solo la localidad.
+    LaunchedEffect(uid, profile["zone"], profile["zoneLat"]) {
+        val z = (profile["zone"] as? String).orEmpty().trim()
+        if (z.any(Char::isDigit) && profile["zoneLat"] != null) {
+            val pub = coarseZone(z)
+            db.collection("users").document(uid).collection("private").document("contact").set(mapOf("homeAddress" to z), SetOptions.merge())
+                .addOnSuccessListener { db.collection("users").document(uid).update("zone", pub).addOnSuccessListener { profile = profile + mapOf("zone" to pub) } }
+        }
+    }
+    // Presenta a los jugadores nuevos a todos los que ya estaban registrados.
+    DisposableEffect(uid) {
+        val prefs = context.getSharedPreferences("fc_ann", Context.MODE_PRIVATE)
+        val created = (initial["createdAt"] as? Timestamp)?.toDate()?.time ?: System.currentTimeMillis()
+        val reg = db.collection("announcements").orderBy("createdAt", Query.Direction.DESCENDING).limit(20).addSnapshotListener { snap, _ ->
+            val seen = prefs.getLong("seen", created)
+            var maxSeen = seen
+            snap?.documents.orEmpty().forEach { d ->
+                val at = d.getTimestamp("createdAt")?.toDate()?.time ?: return@forEach
+                val newUid = d.getString("uid") ?: return@forEach
+                if (at <= seen) return@forEach
+                maxSeen = max(maxSeen, at)
+                if (newUid == uid) return@forEach
+                val nm = d.getString("name").orEmpty().ifBlank { "Una persona nueva" }
+                val g = d.getString("gender").orEmpty()
+                val title = when (g) { "Femenino" -> "¡Nueva jugadora en Fútbol Cerca! ⚽"; "Masculino" -> "¡Nuevo jugador en Fútbol Cerca! ⚽"; else -> "¡Nuevo integrante en Fútbol Cerca! ⚽" }
+                val ref = db.collection("users").document(uid).collection("notifications").document("ann_$newUid")
+                ref.get().addOnSuccessListener { ex ->
+                    if (!ex.exists()) ref.set(mapOf("fromUid" to uid, "title" to title, "body" to "$nm se sumó a la comunidad. ¡Dale la bienvenida y fijate su horario en el mapa!", "read" to false, "notified" to false, "createdAt" to Timestamp.now()))
+                }
+            }
+            if (maxSeen > seen) prefs.edit().putLong("seen", maxSeen).apply()
+        }
+        onDispose { reg.remove() }
+    }
+    // Aviso de licencia: últimos 5 días (prueba o licencia paga).
+    val licPaid = license.licenseUntil > nowMs
+    val licLeftMs = (if (licPaid) license.licenseUntil else license.trialEnd) - nowMs
+    val licWarn = !isAdmin && licLeftMs > 0L && licLeftMs <= 5L * 24 * 3600_000L
+    val licDaysLeft = ((licLeftMs + 86_399_999L) / 86_400_000L).toInt()
+    LaunchedEffect(licWarn, licDaysLeft, licPaid) {
+        if (licWarn) {
+            val prefs = context.getSharedPreferences("fc_lic", Context.MODE_PRIVATE)
+            val key = (if (licPaid) "paid_" else "trial_") + licDaysLeft
+            if (!prefs.getBoolean(key, false)) {
+                prefs.edit().putBoolean(key, true).apply()
+                Notifier.show(context, 7001, "⏳ Quedan pocos días", if (licPaid) "Tu licencia vence en $licDaysLeft ${if (licDaysLeft == 1) "día" else "días"}. Renovala para no perder el acceso." else "Tu prueba gratis termina en $licDaysLeft ${if (licDaysLeft == 1) "día" else "días"}. Activá tu licencia para seguir usando Fútbol Cerca.")
+            }
+        }
+    }
     // Autoreparación: zona escrita pero sin coordenadas.
     LaunchedEffect(uid, profile["zone"]) {
         val z = (profile["zone"] as? String).orEmpty().trim()
         if (z.isNotBlank() && profile["zoneLat"] == null) {
-            val g = geocodeZone(z)
+            val g: GeoZone? = geocodeZone(z) ?: resolveZone(z, (profile["lat"] as? Number)?.toDouble(), (profile["lon"] as? Number)?.toDouble())
             if (g != null) {
                 db.collection("users").document(uid).set(mapOf("zoneLat" to g.lat, "zoneLon" to g.lon, "zoneRadius" to g.radius), SetOptions.merge())
                 profile = profile + mapOf("zoneLat" to g.lat, "zoneLon" to g.lon, "zoneRadius" to g.radius)
@@ -568,7 +698,7 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
         }
         regs += db.collection("users").whereEqualTo("role", "Jugador").addSnapshotListener { snap, e ->
             if (e != null) syncError = "Jugadores: ${e.localizedMessage}" else players = snap?.documents.orEmpty().mapNotNull { d ->
-                if (d.id == uid || AdminCfg.uids.contains(d.id)) null else PlayerData(d.id, d.getString("displayName") ?: "Jugador", d.getString("zone") ?: "Zona no indicada", d.getString("positions") ?: "Sin posición", d.getString("availability") ?: "Sin disponibilidad", d.getString("whatsapp"), d.getDouble("lat"), d.getDouble("lon"), d.getDouble("zoneLat"), d.getDouble("zoneLon"), d.getDouble("zoneRadius"), d.getLong("ratingCount") ?: 0L, d.getLong("punctSum") ?: 0L, d.getLong("levelSum") ?: 0L, (d.get("age") as? Number)?.toInt()?.toString() ?: "")
+                if (d.id == uid || AdminCfg.uids.contains(d.id)) null else PlayerData(d.id, d.getString("displayName") ?: "Jugador", coarseZone(d.getString("zone") ?: "").ifBlank { "Zona no indicada" }, d.getString("positions") ?: "Sin posición", d.getString("availability") ?: "Sin disponibilidad", d.getString("whatsapp"), d.getDouble("lat"), d.getDouble("lon"), d.getDouble("zoneLat"), d.getDouble("zoneLon"), d.getDouble("zoneRadius"), d.getLong("ratingCount") ?: 0L, d.getLong("punctSum") ?: 0L, d.getLong("levelSum") ?: 0L, (d.get("age") as? Number)?.toInt()?.toString() ?: "", d.getString("gender") ?: "")
             }
         }
         regs += db.collection("users").document(uid).collection("friends").addSnapshotListener { snap, e ->
@@ -647,7 +777,7 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
                             BadgedBox(badge = { if (unread > 0) Badge { Text("$unread") } }) { Icon(Icons.Default.SportsSoccer, "Avisos", tint = Color.White, modifier = Modifier.size(36.dp)) }
                         }
                     }
-                    Text(licenseHeader, color = if (left < 3L * 24 * 3600_000L) Color(0xFFFFF59D) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable { tab = if (isAdmin) "Admin" else "Perfil" })
+                    Text(licenseHeader, color = if (left < 5L * 24 * 3600_000L) Color(0xFFFFF59D) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable { tab = if (isAdmin) "Admin" else "Perfil" })
                 }
             }
         },
@@ -665,6 +795,7 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
         }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (licWarn && tab != "Perfil") item { LicenseWarningCard(licDaysLeft, licPaid) { tab = "Perfil" } }
             syncError?.let { err -> item { Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE0DD))) { Column(Modifier.fillMaxWidth().padding(12.dp)) { Text("No se pueden leer los datos", fontWeight = FontWeight.Bold, color = Color(0xFF8A1C12)); Text(err, fontSize = 12.sp); Text("Si dice PERMISSION_DENIED: publicá las reglas de firestore.rules en Firebase Console → Firestore Database → Reglas.", fontSize = 12.sp, color = Color.DarkGray) } } } }
             if (tab != "Mapa") item { Column { Text(if (isAdmin) "Panel de administración 👑" else "Hola, ${myName.substringBefore(" ")} 👋", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (role == "Capitán") "Organizá tus partidos" else "El fútbol está más cerca", color = Color(0xFF4A4A4A)) } }
             when (tab) {
@@ -687,12 +818,12 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
                         NearbyCards(players.filter { playerPasses(it, mapFilter) }, matches.filter { matchPasses(it, mapFilter, nowMs) }, (profile["lat"] as? Number)?.toDouble(), (profile["lon"] as? Number)?.toDouble(),
                             onMatch = { tab = "Partidos" },
                             onPlayer = { p ->
-                                val la = p.zoneLat ?: p.lat; val lo = p.zoneLon ?: p.lon
-                                if (la == null || lo == null) showMessage("Este jugador todavía no cargó su zona.")
-                                else selectedZone = ZoneCluster(la, lo, p.zoneRadius ?: 700.0, listOf(MapItem(false, p.uid, p.uid, p.name, "${p.zone} · ${p.positions} · ${p.availability}", la, lo, p.zoneRadius ?: 700.0, p.whatsapp, ratingText(p.ratingCount, p.punctSum, p.levelSum))))
+                                val pz = p.mapZone()
+                                if (pz == null) showMessage("Este jugador todavía no cargó su zona.")
+                                else selectedZone = ZoneCluster(pz.lat, pz.lon, pz.radius, listOf(MapItem(false, p.uid, p.uid, p.name, "${p.zone} · ${p.positions}", pz.lat, pz.lon, pz.radius, p.whatsapp, ratingText(p.ratingCount, p.punctSum, p.levelSum), p.gender, p.availability)))
                             })
                     }
-                    item { Text("☝️ Un dedo desplaza la pantalla · ✌️ dos dedos mueven y acercan el mapa. Los círculos son zonas aproximadas: nunca se muestra una dirección exacta.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1B1B1B)) }
+                    item { Text("☝️ Un dedo desplaza la pantalla · ✌️ dos dedos mueven y acercan el mapa. Los círculos son zonas aproximadas: nunca se muestra una dirección exacta. 🔵 Hombres · 🩷 Mujeres · ⚽ Partidos.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1B1B1B)) }
                 }
                 "Admin" -> item { AdminScreen(uid, pendingOrg, licReqs, players, showMessage) }
                 "Perfil" -> {
@@ -731,8 +862,7 @@ private fun InAppMap(players: List<PlayerData>, matches: List<MatchData>, myLat:
     val zones = remember(players, matches) {
         val items = mutableListOf<MapItem>()
         players.forEach { p ->
-            val lat = p.zoneLat ?: p.lat; val lon = p.zoneLon ?: p.lon
-            if (lat != null && lon != null) items += MapItem(false, p.uid, p.uid, p.name, "${p.zone} · ${p.positions} · ${p.availability}", lat, lon, p.zoneRadius ?: 700.0, p.whatsapp, ratingText(p.ratingCount, p.punctSum, p.levelSum))
+            p.mapZone()?.let { z -> items += MapItem(false, p.uid, p.uid, p.name, "${p.zone} · ${p.positions}", z.lat, z.lon, z.radius, p.whatsapp, ratingText(p.ratingCount, p.punctSum, p.levelSum), p.gender, p.availability) }
         }
         matches.forEach { m ->
             val lat = m.zoneLat ?: m.lat; val lon = m.zoneLon ?: m.lon
@@ -741,7 +871,7 @@ private fun InAppMap(players: List<PlayerData>, matches: List<MatchData>, myLat:
         buildZones(items)
     }
     var mapRef by remember { mutableStateOf<MapView?>(null) }
-    val matchPin = remember { dotIcon(context, true) }; val playerPin = remember { dotIcon(context, false) }; val mePin = remember { meIcon(context) }
+    val matchPin = remember { ballIcon(context) }; val pinMale = remember { bustIcon(context, "Masculino") }; val pinFemale = remember { bustIcon(context, "Femenino") }; val pinOther = remember { bustIcon(context, "") }; val mePin = remember { meIcon(context) }
     Box(Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(22.dp))) {
     AndroidView(modifier = Modifier.fillMaxSize(), factory = {
         TwoFingerMapView(it).apply { setTileSource(TileSourceFactory.MAPNIK); setMultiTouchControls(true); zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER); controller.setZoom(12.5); controller.setCenter(GeoPoint(-32.8895, -68.8458)); mapRef = this }
@@ -773,7 +903,7 @@ private fun InAppMap(players: List<PlayerData>, matches: List<MatchData>, myLat:
                 val dLon = rr * cos(ang) / (111320.0 * cos(Math.toRadians(z.lat)))
                 val dot = Marker(map)
                 dot.position = GeoPoint(z.lat + dLat, z.lon + dLon)
-                dot.icon = if (item.isMatch) matchPin else playerPin
+                dot.icon = if (item.isMatch) matchPin else when (item.gender) { "Masculino" -> pinMale; "Femenino" -> pinFemale; else -> pinOther }
                 dot.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 dot.setOnMarkerClickListener { _, _ -> onSelect(ZoneCluster(z.lat, z.lon, z.radius, listOf(item))); true }
                 map.overlays.add(dot)
@@ -810,10 +940,24 @@ private fun InAppMap(players: List<PlayerData>, matches: List<MatchData>, myLat:
 }
 
 @Composable
-private fun NearbyRow(isMatch: Boolean, title: String, sub: String, onClick: () -> Unit) {
+private fun LicenseWarningCard(days: Int, paid: Boolean, onOpen: () -> Unit) {
+    Surface(color = Color(0xFFFFF3CD), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFC107))) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("⏳", fontSize = 28.sp)
+            Column(Modifier.weight(1f)) {
+                Text(if (days <= 1) "¡Último día ${if (paid) "de tu licencia" else "de prueba gratis"}!" else "Te quedan $days días ${if (paid) "de licencia" else "de prueba gratis"}", fontWeight = FontWeight.Bold, color = Color(0xFF5A4300))
+                Text(if (paid) "Renová tu licencia para no perder el acceso." else "Activá tu licencia para no perder el acceso.", fontSize = 12.sp, color = Color(0xFF5A4300))
+            }
+            Button(onClick = onOpen) { Text(if (paid) "Renovar" else "Activar") }
+        }
+    }
+}
+
+@Composable
+private fun NearbyRow(isMatch: Boolean, title: String, sub: String, gender: String = "", onClick: () -> Unit) {
     Card(onClick = onClick, shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).clip(CircleShape).background(if (isMatch) Color(0xFF1B9C35) else Color(0xFF1E5CE6)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(if (isMatch) Color(0xFF1B9C35) else genderColor(gender)), contentAlignment = Alignment.Center) {
                 Icon(if (isMatch) Icons.Default.SportsSoccer else Icons.Default.Person, null, tint = Color.White, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.width(12.dp))
@@ -832,10 +976,10 @@ private fun NearbyCards(players: List<PlayerData>, matches: List<MatchData>, myL
     fun dist(lat: Double?, lon: Double?): Double? = if (myLat != null && myLon != null && lat != null && lon != null) distMeters(myLat, myLon, lat, lon) else null
     fun near(d: Double?): String = when { d == null -> ""; d < 1000 -> " a ${(d / 50).roundToInt() * 50} m"; else -> " a ${(d / 1000).roundToInt().coerceAtLeast(1)} km" }
     val ms = matches.sortedBy { dist(it.zoneLat ?: it.lat, it.zoneLon ?: it.lon) ?: Double.MAX_VALUE }.take(5)
-    val ps = players.sortedBy { dist(it.zoneLat ?: it.lat, it.zoneLon ?: it.lon) ?: Double.MAX_VALUE }.take(5)
+    val ps = players.sortedBy { dist(it.mapZone()?.lat, it.mapZone()?.lon) ?: Double.MAX_VALUE }.take(5)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ms.forEach { m -> NearbyRow(true, "Partido" + near(dist(m.zoneLat ?: m.lat, m.zoneLon ?: m.lon)), "${m.dateLabel.ifBlank { m.title }} · faltan ${m.playersNeeded}") { onMatch(m) } }
-        ps.forEach { p -> NearbyRow(false, "Jugador disponible" + near(dist(p.zoneLat ?: p.lat, p.zoneLon ?: p.lon)), p.positions + (if (p.age.isNotBlank()) " · ${p.age} años" else "")) { onPlayer(p) } }
+        ps.forEach { p -> NearbyRow(false, "Jugador disponible" + near(dist(p.mapZone()?.lat, p.mapZone()?.lon)), "🕒 ${p.availability} · ${p.positions}" + (if (p.age.isNotBlank()) " · ${p.age} años" else ""), gender = p.gender) { onPlayer(p) } }
         if (ms.isEmpty() && ps.isEmpty()) Text("Todavía no hay partidos ni jugadores con zona cargada.", color = Color(0xFF333333), fontSize = 13.sp)
     }
 }
@@ -848,8 +992,9 @@ private fun ZoneDetail(zone: ZoneCluster, onClose: () -> Unit, playerActions: @C
             TextButton(onClick = onClose) { Text("Cerrar") }
         }
         zone.items.forEach { item ->
-            Text("${if (item.isMatch) "⚽ Partido" else "👤 Jugador"}: ${item.title}", fontWeight = FontWeight.Bold)
+            Text("${if (item.isMatch) "⚽ Partido" else if (item.gender == "Femenino") "🩷 Jugadora" else if (item.gender == "Masculino") "🔵 Jugador" else "🟣 Jugador/a"}: ${item.title}", fontWeight = FontWeight.Bold)
             Text(item.detail, color = Color(0xFF333333), fontSize = 13.sp)
+            if (!item.isMatch) Text("🕒 Disponible: ${item.avail.ifBlank { "A coordinar" }}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF0B6B2B))
             item.rating?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1B1B1B)) }
             item.whatsapp?.let { w -> WhatsAppButton(w, if (item.isMatch) "Escribir al organizador" else "WhatsApp") }
             if (!item.isMatch) playerActions(item)
@@ -918,9 +1063,14 @@ private fun ProfileEditor(uid: String, data: Map<String, Any>, onSaved: (Map<Str
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // El WhatsApp guardado en privado se recupera aunque no esté visible para otros.
+    var initialAddr by remember { mutableStateOf(data["zone"] as? String ?: "") }
     LaunchedEffect(uid) {
-        if (phone.isBlank()) db.collection("users").document(uid).collection("private").document("contact").get()
-            .addOnSuccessListener { it.getString("whatsapp")?.let { w -> if (phone.isBlank()) phone = w } }
+        db.collection("users").document(uid).collection("private").document("contact").get()
+            .addOnSuccessListener {
+                if (phone.isBlank()) it.getString("whatsapp")?.let { w -> phone = w }
+                // La dirección completa se guarda solo en privado; en el perfil público queda solo la localidad.
+                it.getString("homeAddress")?.takeIf { a -> a.isNotBlank() }?.let { a -> if (zone == initialAddr) zone = a; initialAddr = a }
+            }
     }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -952,7 +1102,7 @@ private fun ProfileEditor(uid: String, data: Map<String, Any>, onSaved: (Map<Str
             Text("¿En qué horarios?", fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Mañana (8-13 h)", "Tarde (13-19 h)", "Noche (19-24 h)").forEach { o -> PickChip(availSlots.contains(o), o) { if (availSlots.contains(o)) availSlots.remove(o) else availSlots.add(o) } } }
         }
-        OutlinedTextField(zone, { zone = it }, label = { Text("Dirección: calle y altura, localidad") }, supportingText = { Text("Ejemplo: Paraná 645, Guaymallén. En el mapa se muestra solo la zona, nunca tu dirección exacta.") }, colors = fieldColors(Color(0xFF7B3FE4), Color(0xFFF1EAFD)), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(zone, { zone = it }, label = { Text("Dirección: calle y altura, localidad") }, supportingText = { Text("Ejemplo: Paraná 645, Guaymallén. Tu dirección es privada: los demás solo ven tu localidad y una zona aproximada en el mapa.") }, colors = fieldColors(Color(0xFF7B3FE4), Color(0xFFF1EAFD)), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(20) }, label = { Text("WhatsApp (ej. 261 555 1234)") }, singleLine = true, colors = fieldColors(Color(0xFF1FA34A), Color(0xFFE6F6EA)), modifier = Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = showPhone, onCheckedChange = { showPhone = it })
@@ -981,30 +1131,27 @@ private fun ProfileEditor(uid: String, data: Map<String, Any>, onSaved: (Map<Str
             if (name.isBlank()) { showMessage("Ingresá tu nombre."); return@Button }
             saving = true
             scope.launch {
-                val values = hashMapOf<String, Any>("displayName" to name.trim(), "gender" to gender, "positions" to selPos.joinToString(", "), "skills" to skills.trim(), "availability" to availText(availDays, availSlots), "availDays" to availDays.toList(), "availSlots" to availSlots.toList(), "zone" to zone.trim(), "profileUpdatedAt" to Timestamp.now())
+                val values = hashMapOf<String, Any>("displayName" to name.trim(), "gender" to gender, "positions" to selPos.joinToString(", "), "skills" to skills.trim(), "availability" to availText(availDays, availSlots), "availDays" to availDays.toList(), "availSlots" to availSlots.toList(), "zone" to coarseZone(zone), "profileUpdatedAt" to Timestamp.now())
                 age.toIntOrNull()?.let { values["age"] = it }
                 val local = HashMap(data); local.putAll(values)
                 val remote = HashMap<String, Any>(values)
                 var note = ""
                 val digits = normalizeWhatsapp(phone)
-                db.collection("users").document(uid).collection("private").document("contact").set(mapOf("whatsapp" to digits))
+                db.collection("users").document(uid).collection("private").document("contact").set(mapOf("whatsapp" to digits, "homeAddress" to zone.trim()), SetOptions.merge())
                 if (digits.isNotBlank() && showPhone) { remote["whatsapp"] = digits; local["whatsapp"] = digits }
                 else { remote["whatsapp"] = FieldValue.delete(); local.remove("whatsapp") }
                 val zoneText = zone.trim()
-                val zoneChanged = zoneText != (data["zone"] as? String ?: "") || data["zoneLat"] == null
+                val zoneChanged = zoneText != initialAddr || data["zoneLat"] == null
+                initialAddr = zoneText
                 if (zoneText.isBlank()) {
                     remote["zoneLat"] = FieldValue.delete(); remote["zoneLon"] = FieldValue.delete(); remote["zoneRadius"] = FieldValue.delete()
                     local.remove("zoneLat"); local.remove("zoneLon"); local.remove("zoneRadius")
                 } else if (zoneChanged) {
-                    val g = geocodeZone(zoneText)
-                    if (g != null) {
-                        remote["zoneLat"] = g.lat; remote["zoneLon"] = g.lon; remote["zoneRadius"] = g.radius
-                        local["zoneLat"] = g.lat; local["zoneLon"] = g.lon; local["zoneRadius"] = g.radius
-                    } else {
-                        remote["zoneLat"] = FieldValue.delete(); remote["zoneLon"] = FieldValue.delete(); remote["zoneRadius"] = FieldValue.delete()
-                        local.remove("zoneLat"); local.remove("zoneLon"); local.remove("zoneRadius")
-                        note = " No pude ubicar esa zona en el mapa: probá con barrio y ciudad (ej. \"Dorrego, Guaymallén\")."
-                    }
+                    val geo: GeoZone? = geocodeZone(zoneText)
+                    val g = geo ?: resolveZone(zoneText, (data["lat"] as? Number)?.toDouble(), (data["lon"] as? Number)?.toDouble())
+                    remote["zoneLat"] = g.lat; remote["zoneLon"] = g.lon; remote["zoneRadius"] = g.radius
+                    local["zoneLat"] = g.lat; local["zoneLon"] = g.lon; local["zoneRadius"] = g.radius
+                    if (geo == null) note = " No pude ubicar esa dirección: te dejé en una zona aproximada de Mendoza (usé la ubicación de tu celular si la tenías activada)."
                 }
                 db.collection("users").document(uid).set(remote, SetOptions.merge())
                     .addOnSuccessListener { saving = false; onSaved(local); showMessage("Perfil guardado.$note") }
@@ -1046,7 +1193,7 @@ private fun requestCurrentLocation(context: Context, onResult: (Location?) -> Un
     } catch (_: SecurityException) { onResult(null) }
 }
 private fun saveLocation(uid: String, loc: Location, show: (String, Boolean) -> Unit) {
-    db.collection("users").document(uid).set(mapOf("lat" to loc.latitude, "lon" to loc.longitude, "locationUpdatedAt" to Timestamp.now()), com.google.firebase.firestore.SetOptions.merge())
+    db.collection("users").document(uid).set(mapOf("lat" to snapDeg(loc.latitude), "lon" to snapDeg(loc.longitude), "locationUpdatedAt" to Timestamp.now()), com.google.firebase.firestore.SetOptions.merge())
         .addOnSuccessListener { show("Ubicación actualizada. Ya podés aparecer en el mapa.", true) }
         .addOnFailureListener { show("No se pudo guardar la ubicación: ${it.localizedMessage}", false) }
 }
@@ -1924,8 +2071,9 @@ private fun AdminPanel(adminUid: String, pending: List<OrgRequest>, showMessage:
                 Text("Alias: ${r.alias}", fontWeight = FontWeight.SemiBold)
                 if (r.note.isNotBlank()) Text(r.note, fontSize = 13.sp)
                 Text("ID: ${r.uid.take(8)}", fontSize = 12.sp, color = Color(0xFF4A4A4A))
-                OutlinedTextField(reason, { reason = it.take(120) }, label = { Text("Motivo (solo si rechazás)") }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (r.uid != adminUid) OutlinedTextField(reason, { reason = it.take(120) }, label = { Text("Motivo (solo si rechazás)") }, modifier = Modifier.fillMaxWidth())
+                else Text("Es tu propia solicitud: no se puede aprobar ni rechazar, pero podés eliminarla.", fontSize = 12.sp, color = Color(0xFF4A4A4A))
+                if (r.uid != adminUid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         db.collection("users").document(r.uid).update(mapOf("role" to "Capitán", "orgStatus" to "approved", "orgDecidedAt" to Timestamp.now()))
                             .addOnSuccessListener { pushNotice(r.uid, adminUid, "Ya sos organizador ✅", "Verificamos tu identidad. Ya podés crear partidos."); showMessage("Aprobado: ${r.name}") }
@@ -1937,6 +2085,11 @@ private fun AdminPanel(adminUid: String, pending: List<OrgRequest>, showMessage:
                             .addOnFailureListener { showMessage("No se pudo rechazar: ${it.localizedMessage}") }
                     }, modifier = Modifier.weight(1f)) { Text("Rechazar") }
                 }
+                OutlinedButton(onClick = {
+                    db.collection("users").document(r.uid).update(mapOf("orgStatus" to "none", "orgDecidedAt" to Timestamp.now()))
+                        .addOnSuccessListener { showMessage("Solicitud eliminada: ${r.name}") }
+                        .addOnFailureListener { showMessage("No se pudo eliminar: ${it.localizedMessage}") }
+                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB3261E))) { Text("Eliminar solicitud (sin motivo ni aviso)") }
             } }
         }
     } }

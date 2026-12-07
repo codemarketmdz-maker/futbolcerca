@@ -24,7 +24,7 @@ data class LicenseStatus(val trialEnd: Long, val licenseUntil: Long, val tier: S
  * El código solo sirve para el ID del celular para el que se generó.
  */
 object License {
-    const val TRIAL_DAYS = 7
+    const val TRIAL_DAYS = 15
     private const val DAY = 24L * 3600_000L
     private const val PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELTlxCOop2IQ+LkQZRZsexT3dcH7Coi52dIOeJlovZxmyWBgk1hJ4hn29Xu8jn6/vk7tk04CrUqW3mndQ1+wHbQ=="
     private val AR: TimeZone = TimeZone.getTimeZone("America/Argentina/Buenos_Aires")

@@ -44,7 +44,7 @@ El organizador se compromete a: publicar solo partidos reales con datos verdader
 El jugador se compromete a asistir a los partidos a los que se confirmó o avisar con anticipación si no puede ir, a pagar lo acordado con el organizador, a tratar con respeto a los demás y a no compartir datos de otros usuarios fuera de la app.
 
 9. Licencias y precios
-- La app incluye 7 días de prueba gratis por celular. Luego es necesaria una licencia paga.
+- La app incluye 15 días de prueba gratis por celular. Luego es necesaria una licencia paga.
 - Existen licencias de jugador y de organizador (esta última de mayor valor), con planes mensual, trimestral y anual. Quien ya pagó una licencia de jugador y pasa a organizador abona solo la diferencia por los días restantes.
 - Los precios vigentes se muestran en la app al pedir la licencia y pueden cambiar. Un cambio de precio no afecta licencias ya pagadas.
 - Cada licencia está asociada a un solo celular y no es transferible.
