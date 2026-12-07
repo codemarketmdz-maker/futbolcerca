@@ -38,7 +38,13 @@ service cloud.firestore {
       allow update: if isAdmin() && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'orgStatus', 'orgNote', 'orgDecidedAt'])
         && request.resource.data.role in ['Jugador', 'Capitán'];
-      allow delete: if false;
+      // El administrador puede borrar su propia solicitud de organizador (no puede aprobarse a sí mismo).
+      allow update: if isAdmin() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['orgStatus', 'orgNote', 'orgDecidedAt'])
+        && request.resource.data.orgStatus == 'none'
+        && request.resource.data.role == resource.data.role;
+      // El administrador puede eliminar jugadores (nunca a otro administrador ni a organizadores).
+      allow delete: if isAdmin() && request.auth.uid != uid && resource.data.role == 'Jugador';
 
       // Quien valora a otro suma su valoración al promedio (solo junto al documento de valoración, mismo lote).
       allow update: if signedIn() && request.auth.uid != uid
@@ -63,6 +69,7 @@ service cloud.firestore {
       match /private/{doc} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
         allow write: if signedIn() && request.auth.uid == uid;
+        allow delete: if isAdmin();
       }
 
       // Avisos: cualquiera con sesión puede avisarle a otro; solo el destinatario los lee y marca.
@@ -122,6 +129,23 @@ service cloud.firestore {
               && exists(/databases/$(database)/documents/users/$(uid)/friends/$(request.auth.uid))));
         allow read, delete: if signedIn() && request.auth.uid == uid;
       }
+    }
+
+    // Presentación de jugadores nuevos: la crea el propio jugador al registrarse; todos la leen.
+    match /announcements/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid && request.resource.data.type == 'newPlayer';
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Cuentas eliminadas por el administrador: la app cierra la sesión de quien figure acá.
+    match /deletedUsers/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin() && request.auth.uid != uid;
+      allow update: if false;
     }
 
     // Prueba gratis: un registro por celular, creado una sola vez con la hora del servidor; no se puede editar ni borrar.
