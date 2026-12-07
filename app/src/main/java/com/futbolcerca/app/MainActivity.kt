@@ -190,21 +190,30 @@ private fun Root() {
     LaunchedEffect(user?.uid) {
         val u = user ?: return@LaunchedEffect
         loading = true
-        db.collection("users").document(u.uid).get()
-            .addOnSuccessListener { snap ->
-                val d = snap.data
-                if (snap.exists() && d != null) { profile = d; loading = false }
-                else {
-                    // Cuenta nueva (o perfil borrado): se crea el perfil acá, para no quedar cargando para siempre.
-                    val nm = PendingReg.name.ifBlank { (u.email ?: "Jugador").substringBefore("@") }
-                    val data = hashMapOf<String, Any>("displayName" to nm.trim(), "role" to "Jugador", "orgStatus" to "none", "verificationStatus" to "not_required", "createdAt" to Timestamp.now(), "trialStartedAt" to Timestamp.now(), "availability" to "A coordinar")
-                    if (PendingReg.accepted) { data["termsVersion"] = TERMS_VERSION; data["termsAcceptedAt"] = Timestamp.now() }
-                    db.collection("users").document(u.uid).set(data)
-                        .addOnSuccessListener { PendingReg.name = ""; PendingReg.accepted = false; profile = data; loading = false }
-                        .addOnFailureListener { message = "No se pudo crear tu perfil: ${it.localizedMessage}"; loading = false }
+        fun loadProfile() {
+            db.collection("users").document(u.uid).get()
+                .addOnSuccessListener { snap ->
+                    val d = snap.data
+                    if (snap.exists() && d != null) { profile = d; loading = false }
+                    else {
+                        // Cuenta nueva (o perfil borrado): se crea el perfil acá, para no quedar cargando para siempre.
+                        val nm = PendingReg.name.ifBlank { (u.email ?: "Jugador").substringBefore("@") }
+                        val data = hashMapOf<String, Any>("displayName" to nm.trim(), "role" to "Jugador", "orgStatus" to "none", "verificationStatus" to "not_required", "createdAt" to Timestamp.now(), "trialStartedAt" to Timestamp.now(), "availability" to "A coordinar")
+                        if (PendingReg.accepted) { data["termsVersion"] = TERMS_VERSION; data["termsAcceptedAt"] = Timestamp.now() }
+                        db.collection("users").document(u.uid).set(data)
+                            .addOnSuccessListener { PendingReg.name = ""; PendingReg.accepted = false; profile = data; loading = false }
+                            .addOnFailureListener { message = "No se pudo crear tu perfil: ${it.localizedMessage}"; loading = false }
+                    }
                 }
+                .addOnFailureListener { message = it.localizedMessage ?: "No se pudo cargar el perfil"; loading = false }
+        }
+        // Si el administrador eliminó esta cuenta, no se vuelve a crear el perfil: se cierra la sesión.
+        db.collection("deletedUsers").document(u.uid).get()
+            .addOnSuccessListener { t ->
+                if (t.exists()) { message = "El administrador eliminó tu cuenta. Si creés que es un error, comunicate con el soporte."; loading = false; auth.signOut() }
+                else loadProfile()
             }
-            .addOnFailureListener { message = it.localizedMessage ?: "No se pudo cargar el perfil"; loading = false }
+            .addOnFailureListener { loadProfile() }
     }
     when {
         user == null -> AuthScreen({ loading = it }, { message = it })
@@ -685,7 +694,7 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
                     }
                     item { Text("☝️ Un dedo desplaza la pantalla · ✌️ dos dedos mueven y acercan el mapa. Los círculos son zonas aproximadas: nunca se muestra una dirección exacta.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1B1B1B)) }
                 }
-                "Admin" -> item { AdminScreen(uid, pendingOrg, licReqs, showMessage) }
+                "Admin" -> item { AdminScreen(uid, pendingOrg, licReqs, players, showMessage) }
                 "Perfil" -> {
                     item { ProfileEditor(uid, profile, { profile = it }, showMessage) }
                     item { OrganizerCard(uid, profile, showMessage) }
@@ -1825,7 +1834,7 @@ private data class LicReq(val id: String, val uid: String, val name: String, val
 
 /** Pantalla del administrador: pedidos de licencia, generador, clave privada y solicitudes de organizador. */
 @Composable
-private fun AdminScreen(adminUid: String, pendingOrg: List<OrgRequest>, licReqs: List<LicReq>, showMessage: (String) -> Unit) {
+private fun AdminScreen(adminUid: String, pendingOrg: List<OrgRequest>, licReqs: List<LicReq>, players: List<PlayerData>, showMessage: (String) -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var hasKey by remember { mutableStateOf(License.hasAdminKey(context)) }
@@ -1866,6 +1875,7 @@ private fun AdminScreen(adminUid: String, pendingOrg: List<OrgRequest>, licReqs:
             }
         } }
         AdminPanel(adminUid, pendingOrg, showMessage)
+        AdminPlayers(adminUid, players, showMessage)
         Card(shape = RoundedCornerShape(22.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("🧾 Generar un código a mano", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text("Para quien paga en persona o por otro medio. Pedile el ID que ve en Perfil → Licencia.", fontSize = 12.sp, color = Color(0xFF4A4A4A))
@@ -1930,6 +1940,53 @@ private fun AdminPanel(adminUid: String, pending: List<OrgRequest>, showMessage:
             } }
         }
     } }
+}
+
+/** Solo para administradores: lista de jugadores con opción de eliminarlos. */
+@Composable
+private fun AdminPlayers(adminUid: String, players: List<PlayerData>, showMessage: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var toDelete by remember { mutableStateOf<PlayerData?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    val filtered = players.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }.sortedBy { it.name.lowercase() }
+    val shown = filtered.take(50)
+    Card(shape = RoundedCornerShape(22.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("👥 Jugadores (${players.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Eliminá cuentas de jugadores. La persona no podrá volver a entrar con ese usuario.", fontSize = 12.sp, color = Color(0xFF4A4A4A))
+        OutlinedTextField(query, { query = it.take(60) }, label = { Text("Buscar por nombre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (shown.isEmpty()) Text("No hay jugadores para mostrar.")
+        shown.forEach { p ->
+            Surface(color = Color(0xFFF6F1F1), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${p.zone} · ${p.positions}", fontSize = 12.sp, color = Color(0xFF4A4A4A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("ID: ${p.uid.take(8)}", fontSize = 11.sp, color = Color(0xFF6A6A6A))
+                }
+                OutlinedButton(onClick = { toDelete = p }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB3261E))) { Text("Eliminar") }
+            } }
+        }
+        if (filtered.size > shown.size) Text("Se muestran ${shown.size} de ${filtered.size}. Usá el buscador para encontrar a otros.", fontSize = 12.sp, color = Color(0xFF4A4A4A))
+    } }
+    toDelete?.let { p ->
+        AlertDialog(
+            onDismissRequest = { if (!deleting) toDelete = null },
+            title = { Text("¿Eliminar a ${p.name}?") },
+            text = { Text("Se borra su perfil y desaparece del mapa y de las listas. Esta acción no se puede deshacer y esa cuenta no podrá volver a usar la app.") },
+            confirmButton = {
+                TextButton(enabled = !deleting, onClick = {
+                    deleting = true
+                    val batch = db.batch()
+                    batch.set(db.collection("deletedUsers").document(p.uid), mapOf("name" to p.name, "deletedBy" to adminUid, "deletedAt" to Timestamp.now()))
+                    batch.delete(db.collection("users").document(p.uid).collection("private").document("contact"))
+                    batch.delete(db.collection("users").document(p.uid))
+                    batch.commit()
+                        .addOnSuccessListener { deleting = false; toDelete = null; showMessage("Jugador eliminado: ${p.name}") }
+                        .addOnFailureListener { deleting = false; toDelete = null; showMessage("No se pudo eliminar: ${it.localizedMessage}") }
+                }) { Text("Eliminar", color = Color(0xFFB3261E), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(enabled = !deleting, onClick = { toDelete = null }) { Text("Cancelar") } }
+        )
+    }
 }
 
 @Composable
