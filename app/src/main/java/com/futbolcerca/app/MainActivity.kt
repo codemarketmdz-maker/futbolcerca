@@ -348,6 +348,7 @@ private fun AuthScreen(setLoading: (Boolean) -> Unit, showMessage: (String) -> U
 }
 
 private data class MatchData(val id: String, val title: String, val mode: String, val format: String, val dateLabel: String, val venue: String, val address: String, val zone: String, val price: String, val ownerUid: String, val ownerName: String, val ownerWhatsapp: String?, val playersNeeded: Int, val status: String, val lat: Double?, val lon: Double?, val zoneLat: Double?, val zoneLon: Double?, val zoneRadius: Double?, val eventAtMs: Long, val ownerAlias: String = "")
+private data class AppUpdate(val code: Long, val name: String, val url: String, val notes: String)
 private data class OrgRequest(val uid: String, val name: String, val alias: String, val note: String, val whatsapp: String)
 private data class PlayerData(val uid: String, val name: String, val zone: String, val positions: String, val availability: String, val whatsapp: String?, val lat: Double?, val lon: Double?, val zoneLat: Double?, val zoneLon: Double?, val zoneRadius: Double?, val ratingCount: Long, val punctSum: Long, val levelSum: Long, val age: String = "", val gender: String = "")
 
@@ -668,6 +669,31 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
             }
         }
     }
+    // Avisa cuando el administrador publica una versión nueva de la app.
+    var update by remember { mutableStateOf<AppUpdate?>(null) }
+    var updateDialog by remember { mutableStateOf(false) }
+    fun openUpdate(url: String) {
+        if (!url.startsWith("http")) showMessage("Todavía no hay enlace de descarga. Probá de nuevo en un rato.")
+        else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { showMessage("No se pudo abrir el enlace de descarga.") }
+    }
+    // Cada 30 minutos (y al abrir la app) se mira en GitHub si hay una versión más nueva que la instalada.
+    LaunchedEffect(uid) {
+        val prefs = context.getSharedPreferences("fc_upd", Context.MODE_PRIVATE)
+        while (true) {
+            val rel = Notifier.latestRelease()
+            if (rel != null) {
+                if (rel.code > Notifier.installedVersion(context).first) {
+                    update = AppUpdate(rel.code, rel.name, rel.url, "")
+                    if (prefs.getLong("dialog", 0L) < rel.code) { prefs.edit().putLong("dialog", rel.code).apply(); updateDialog = true }
+                    if (prefs.getLong("notified", 0L) < rel.code) {
+                        prefs.edit().putLong("notified", rel.code).apply()
+                        Notifier.show(context, 7002, "📲 Nueva versión de Fútbol Cerca", "Ya está disponible la versión ${rel.name}. Abrí la app para descargarla.")
+                    }
+                } else update = null
+            }
+            delay(30 * 60_000L)
+        }
+    }
     // Autoreparación: zona escrita pero sin coordenadas.
     LaunchedEffect(uid, profile["zone"]) {
         val z = (profile["zone"] as? String).orEmpty().trim()
@@ -739,6 +765,14 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
     }
     val tabs = if (isAdmin) listOf("Admin", "Mapa", "Partidos", "Amigos") else if (role == "Jugador") listOf("Mapa", "Partidos", "Invitaciones", "Amigos", "Perfil") else listOf("Partidos", "Mapa", "Solicitudes", "Publicar", "Perfil")
     fun tabLabel(t: String) = when (t) { "Solicitudes" -> "Pedidos"; "Publicar" -> "Crear"; "Invitaciones" -> "Invitac."; else -> t }
+    update?.let { up ->
+        if (updateDialog) AlertDialog(
+            onDismissRequest = { updateDialog = false },
+            title = { Text("📲 Hay una versión nueva") },
+            text = { Text("Versión ${up.name}" + (if (up.notes.isNotBlank()) "\n\n${up.notes}" else "") + "\n\nDescargala e instalala para tener las últimas mejoras. Si Android te lo pide, permití instalar desde este origen.") },
+            confirmButton = { TextButton(onClick = { updateDialog = false; openUpdate(up.url) }) { Text("Descargar") } },
+            dismissButton = { TextButton(onClick = { updateDialog = false }) { Text("Más tarde") } })
+    }
     if (showTerms) AlertDialog(onDismissRequest = { showTerms = false }, title = { Text("Términos y Condiciones") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 460.dp)) { Text(TERMS_TEXT, fontSize = 12.sp) } },
         confirmButton = { TextButton(onClick = { showTerms = false }) { Text("Cerrar") } })
@@ -795,6 +829,7 @@ private fun Home(uid: String, initial: Map<String, Any>, license: LicenseStatus,
         }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            update?.let { up -> item { UpdateCard(up) { openUpdate(up.url) } } }
             if (licWarn && tab != "Perfil") item { LicenseWarningCard(licDaysLeft, licPaid) { tab = "Perfil" } }
             syncError?.let { err -> item { Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE0DD))) { Column(Modifier.fillMaxWidth().padding(12.dp)) { Text("No se pueden leer los datos", fontWeight = FontWeight.Bold, color = Color(0xFF8A1C12)); Text(err, fontSize = 12.sp); Text("Si dice PERMISSION_DENIED: publicá las reglas de firestore.rules en Firebase Console → Firestore Database → Reglas.", fontSize = 12.sp, color = Color.DarkGray) } } } }
             if (tab != "Mapa") item { Column { Text(if (isAdmin) "Panel de administración 👑" else "Hola, ${myName.substringBefore(" ")} 👋", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (role == "Capitán") "Organizá tus partidos" else "El fútbol está más cerca", color = Color(0xFF4A4A4A)) } }
@@ -936,6 +971,20 @@ private fun InAppMap(players: List<PlayerData>, matches: List<MatchData>, myLat:
         SmallFloatingActionButton(onClick = { mapRef?.controller?.zoomIn() }, containerColor = Color.White, contentColor = Color(0xFF1B1B1B)) { Icon(Icons.Default.Add, "Acercar") }
         SmallFloatingActionButton(onClick = { mapRef?.controller?.zoomOut() }, containerColor = Color.White, contentColor = Color(0xFF1B1B1B)) { Icon(Icons.Default.Remove, "Alejar") }
     }
+    }
+}
+
+@Composable
+private fun UpdateCard(up: AppUpdate, onDownload: () -> Unit) {
+    Surface(color = Color(0xFFE3F2FD), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E78E6))) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("📲", fontSize = 28.sp)
+            Column(Modifier.weight(1f)) {
+                Text("Hay una versión nueva (${up.name})", fontWeight = FontWeight.Bold, color = Color(0xFF0B3C73))
+                Text(if (up.notes.isNotBlank()) up.notes else "Descargala e instalala para tener las últimas mejoras.", fontSize = 12.sp, color = Color(0xFF0B3C73), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Button(onClick = onDownload) { Text("Descargar") }
+        }
     }
 }
 

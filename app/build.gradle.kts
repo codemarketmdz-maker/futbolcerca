@@ -11,8 +11,24 @@ android {
         applicationId = "com.futbolcerca.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "4.3.0"
+        // Cada compilación en GitHub sube sola el número de versión (así la app detecta que hay una nueva).
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 100 + run
+        versionName = "4.4.$run"
+    }
+    // Firma fija: sin ella cada compilación de GitHub sale con una firma distinta y Android no deja instalar la actualización encima.
+    signingConfigs {
+        create("fijo") {
+            storeFile = file("futbolcerca.keystore")
+            storePassword = "futbolcerca"
+            keyAlias = "futbolcerca"
+            keyPassword = "futbolcerca"
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (file("futbolcerca.keystore").exists()) signingConfig = signingConfigs.getByName("fijo")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

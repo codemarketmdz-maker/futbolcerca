@@ -8,6 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -26,8 +31,43 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
+/** Última versión publicada en GitHub (código, nombre, enlace directo al APK). */
+data class AppRelease(val code: Long, val name: String, val url: String)
+
 object Notifier {
+    private const val GITHUB_REPO = "codemarketmdz-maker/futbolcerca"
+
+    /**
+     * Consulta la última versión publicada en GitHub Releases. Cada compilación se publica con la etiqueta "build-N",
+     * y app/build.gradle.kts usa versionCode = 100 + N y versionName = "4.4.N" (deben mantenerse iguales).
+     */
+    suspend fun latestRelease(): AppRelease? = withContext(Dispatchers.IO) {
+        try {
+            val conn = URL("https://api.github.com/repos/$GITHUB_REPO/releases/latest").openConnection() as HttpURLConnection
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("User-Agent", "FutbolCerca")
+            conn.connectTimeout = 8000; conn.readTimeout = 8000
+            if (conn.responseCode != 200) return@withContext null
+            val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val run = o.optString("tag_name").removePrefix("build-").toLongOrNull() ?: return@withContext null
+            val assets = o.optJSONArray("assets")
+            var url = ""
+            if (assets != null) for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); break }
+            }
+            if (url.isBlank()) null else AppRelease(100L + run, "4.4.$run", url)
+        } catch (_: Exception) { null }
+    }
+
     private const val CHANNEL = "futbolcerca_avisos"
+
+    /** Versión instalada en este celular (código, nombre). */
+    @Suppress("DEPRECATION")
+    fun installedVersion(ctx: Context): Pair<Long, String> = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        (if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()) to (pi.versionName ?: "")
+    } catch (_: Exception) { 0L to "" }
 
     fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -83,6 +123,15 @@ object Notifier {
 class NotifyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val user = FirebaseAuth.getInstance().currentUser ?: return Result.success()
+        // ¿Hay una versión nueva de la app en GitHub? Se avisa una sola vez por versión.
+        try {
+            val rel = Notifier.latestRelease()
+            val prefs = applicationContext.getSharedPreferences("fc_upd", Context.MODE_PRIVATE)
+            if (rel != null && rel.code > Notifier.installedVersion(applicationContext).first && prefs.getLong("notified", 0L) < rel.code) {
+                prefs.edit().putLong("notified", rel.code).apply()
+                Notifier.show(applicationContext, 7002, "📲 Nueva versión de Fútbol Cerca", "Ya está disponible la versión ${rel.name}. Abrí la app para descargarla.")
+            }
+        } catch (_: Exception) { }
         return try {
             val snap = FirebaseFirestore.getInstance().collection("users").document(user.uid)
                 .collection("notifications").whereEqualTo("notified", false).get().await()
