@@ -16,14 +16,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Preparar la llave desde los Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Falta el secret KEYSTORE_B64"; exit 1; fi
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/futbolcerca.keystore
+          keytool -list -v -keystore app/futbolcerca.keystore -storepass futbolcerca -alias futbolcerca > llave.txt || { cat llave.txt; echo "::error::La llave del secret no abre con la clave o el alias del proyecto"; exit 1; }
+          SHA=$(grep -m1 'SHA256:' llave.txt | sed 's/.*SHA256: *//')
+          echo "SHA-256 para Play Console: $SHA"
+          echo "### SHA-256 para Play Console" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          rm llave.txt
       - name: Instalar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Compilar APK
-        run: gradle assembleDebug
+        run: gradle assembleRelease
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: Futbol-Cerca-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Futbol-Cerca-apk
+          path: app/build/outputs/apk/release/app-release.apk
