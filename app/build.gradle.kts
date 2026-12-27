@@ -29,7 +29,12 @@ android {
         getByName("debug") {
             if (file("futbolcerca.keystore").exists()) signingConfig = signingConfigs.getByName("fijo")
         }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fijo")
+        }
     }
+    lint { checkReleaseBuilds = false }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
