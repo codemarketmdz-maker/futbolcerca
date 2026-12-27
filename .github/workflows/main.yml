@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,3 +39,10 @@ jobs:
         with:
           name: Futbol-Cerca-apk
           path: app/build/outputs/apk/release/app-release.apk
+      - name: Publicar la versión (la app avisa a los usuarios)
+        if: github.ref_name == 'main' || github.ref_name == 'master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Futbol-Cerca.apk
+          gh release create "build-$GITHUB_RUN_NUMBER" Futbol-Cerca.apk --title "Fútbol Cerca 4.4.$GITHUB_RUN_NUMBER" --notes "Versión 4.4.$GITHUB_RUN_NUMBER" --latest
