@@ -102,6 +102,11 @@ private val Lime = Color(0xFFC6F36B)
 private val Canvas = Color(0xFFF3F6F1)
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        TesterPing.registrar(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(18, 59, 45)))
